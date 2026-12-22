@@ -281,6 +281,56 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "Thanks! Your project inquiry has been received." }, { status: 200 });
     }
 
+    // Cloudflare Turnstile verification
+    const turnstileToken =
+      typeof raw.turnstileToken === "string" ? raw.turnstileToken : "";
+
+    const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+
+    if (!turnstileSecret || !turnstileToken) {
+      return NextResponse.json(
+        { error: "Please complete the security verification and try again." },
+        { status: 400 }
+      );
+    }
+
+    try {
+      const verificationResponse = await fetch(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            secret: turnstileSecret,
+            response: turnstileToken,
+          }),
+        }
+      );
+
+      const verification = (await verificationResponse.json()) as {
+        success?: boolean;
+      };
+
+      if (!verificationResponse.ok || verification.success !== true) {
+        return NextResponse.json(
+          { error: "Security verification failed. Please try again." },
+          { status: 400 }
+        );
+      }
+    } catch (error) {
+      console.error(
+        "Project inquiry: Turnstile verification failed",
+        error instanceof Error ? error.message : "unknown"
+      );
+
+      return NextResponse.json(
+        { error: "Security verification is temporarily unavailable. Please try again." },
+        { status: 503 }
+      );
+    }
+
     // Server-side validation of every field
     const { ok, errors } = validateInquiry(raw);
     if (!ok) {

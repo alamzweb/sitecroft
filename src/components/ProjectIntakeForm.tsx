@@ -11,6 +11,7 @@ import {
   isValidEmail,
   type ProjectInquiry,
 } from "@/lib/project-intake";
+import Script from "next/script";
 
 type Errors = Partial<Record<keyof ProjectInquiry, string>>;
 
@@ -85,9 +86,10 @@ export default function ProjectIntakeForm() {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [errors, setErrors] = useState<Errors>({});
-  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "success" | "uncertain">("idle");
+  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "success" | "uncertain" | "error">("idle");
   const [submitMsg, setSubmitMsg] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
 
   // Synchronous in-flight guard — prevents duplicate requests even if the user
   // double-clicks faster than React can re-render (state updates are async).
@@ -198,7 +200,13 @@ export default function ProjectIntakeForm() {
       const res = await fetch("/api/project-inquiry", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          turnstileToken:
+            formRef.current?.querySelector<HTMLInputElement>(
+              'input[name="cf-turnstile-response"]'
+            )?.value ?? "",
+        }),
       });
 
       // Parse defensively: a non-JSON or empty body must not be treated as success.
@@ -221,6 +229,12 @@ export default function ProjectIntakeForm() {
         if (data.errors.fullName || data.errors.email || data.errors.companyName || data.errors.currentWebsiteUrl) setStep(1);
         else if (data.errors.services || data.errors.projectDescription || data.errors.referenceLinks || data.errors.problemUrl || data.errors.problemDescription) setStep(2);
         else setStep(3);
+        
+      } else if (res.status === 400 && data?.error) {
+        // CAPTCHA or other request-level error.
+        setSubmitState("error");
+        setSubmitMsg(data.error);
+
       } else {
         // Ambiguous: 5xx, unparseable body, or an unexpected status. The server
         // may have ALREADY saved the inquiry (e.g. the Sheets write committed but
@@ -284,7 +298,7 @@ export default function ProjectIntakeForm() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} noValidate>
+      <form ref={formRef} onSubmit={handleSubmit} noValidate>
         {/* Honeypot — hidden from users, bots fill it */}
         <div className="intake-honeypot" aria-hidden="true">
           <label htmlFor="intake-hp">Leave this field empty</label>
@@ -449,7 +463,26 @@ export default function ProjectIntakeForm() {
           </fieldset>
         )}
 
-        {step === 4 && <ReviewStep form={form} onJump={jumpTo} />}
+        {step === 4 && (
+          <>
+            <ReviewStep form={form} onJump={jumpTo} />
+
+            <div className="form-field" style={{ marginTop: 24 }}>
+              <label className="field-label">Security verification</label>
+
+              <Script
+                src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+                strategy="afterInteractive"
+              />
+
+              <div
+                className="cf-turnstile"
+                data-sitekey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+                data-theme="dark"
+              />
+            </div>
+          </>
+        )}
 
         {/* Nav buttons */}
         <div className="intake-nav">
@@ -474,7 +507,7 @@ export default function ProjectIntakeForm() {
           )}
         </div>
 
-        {(submitState === "uncertain") && (
+        {(submitState === "uncertain" || submitState === "error") && (
           <div className="form-status form-error" role="alert">
             <AlertCircle size={15} style={{ verticalAlign: "-2px", marginRight: 6 }} />
             {submitMsg}

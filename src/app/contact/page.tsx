@@ -1,6 +1,7 @@
 "use client";
-import { useState, FormEvent } from "react";
+import { useState, useRef, useEffect, FormEvent } from "react";
 import { CheckCircle } from "lucide-react";
+import Script from "next/script";
 
 export default function ContactPage() {
   const [formData, setFormData] = useState({
@@ -14,10 +15,35 @@ export default function ContactPage() {
   const [status, setStatus] = useState<{ type: "success" | "error"; msg: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+  const turnstileRef = useRef<HTMLDivElement>(null);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
+
+  useEffect(() => {
+    const renderTurnstile = () => {
+      if (!turnstileRef.current || !window.turnstile) return;
+
+      if (turnstileRef.current.hasChildNodes()) return;
+
+      window.turnstile.render(turnstileRef.current, {
+        sitekey: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!,
+        theme: "dark",
+      });
+    };
+
+    if (window.turnstile) {
+      renderTurnstile();
+    } else {
+      const script = document.createElement("script");
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.defer = true;
+      script.onload = renderTurnstile;
+      document.head.appendChild(script);
+    }
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -27,7 +53,13 @@ export default function ContactPage() {
       const res = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          turnstileToken:
+            document.querySelector<HTMLInputElement>(
+              'input[name="cf-turnstile-response"]'
+            )?.value ?? "",
+        }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -159,6 +191,14 @@ export default function ContactPage() {
               <div className="form-field">
                 <label className="field-label" htmlFor="message">Tell Me About Your Project *</label>
                 <textarea id="message" name="message" required placeholder="Describe what you need — budget, timeline, features, etc." value={formData.message} onChange={handleChange} />
+              </div>
+              <div className="form-field" style={{ marginTop: 24 }}>
+                <label className="field-label">Security verification</label>
+
+                <div
+                  ref={turnstileRef}
+                  id="contact-turnstile"
+                />
               </div>
               <button type="submit" className="form-submit" disabled={loading}>
                 {loading ? "Sending..." : "Send Message"}

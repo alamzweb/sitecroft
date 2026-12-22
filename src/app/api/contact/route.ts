@@ -4,6 +4,55 @@ import { createAgentMailTransporter, getAgentMailFrom } from "@/lib/agentmail";
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    // Cloudflare Turnstile verification
+    const turnstileToken =
+      typeof body.turnstileToken === "string" ? body.turnstileToken : "";
+
+    const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+
+    if (!turnstileSecret || !turnstileToken) {
+      return NextResponse.json(
+        { error: "Please complete the security verification and try again." },
+        { status: 400 }
+      );
+    }
+
+    try {
+      const verificationResponse = await fetch(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            secret: turnstileSecret,
+            response: turnstileToken,
+          }),
+        }
+      );
+
+      const verification = (await verificationResponse.json()) as {
+        success?: boolean;
+      };
+
+      if (!verificationResponse.ok || verification.success !== true) {
+        return NextResponse.json(
+          { error: "Security verification failed. Please try again." },
+          { status: 400 }
+        );
+      }
+    } catch (error) {
+      console.error(
+        "Contact form: Turnstile verification failed",
+        error instanceof Error ? error.message : "unknown"
+      );
+
+      return NextResponse.json(
+        { error: "Security verification is temporarily unavailable. Please try again." },
+        { status: 503 }
+      );
+    }
     const { name, email, phone, service, promoCode, message } = body;
 
     if (!name || !email || !message) {
