@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
 
     const mailOptions = {
       from: `"Sitecroft Contact" <contact@dnnengineer.com>`,
-      to: "contact@dnnengineer.com",
+      to: "saadalam@agentmail.to",
       subject: `New Contact Form Submission from ${name}`,
       html: `
         <div style="font-family: 'DM Sans', Arial, sans-serif; background: #060b14; padding: 40px; color: #e2e8f0;">
