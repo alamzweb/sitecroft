@@ -32,7 +32,7 @@ export default function Header() {
               priority
             />
           </Link>
-          <span className="nav-logo-text">sitecroft</span>
+          <Link href="/"><span className="nav-logo-text">Sitecroft</span></Link>
         </div>
         <div className="nav-links">
           {NAV_LINKS.map((link) => (

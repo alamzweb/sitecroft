@@ -1,15 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import nodemailer from "nodemailer";
-
-const transporter = nodemailer.createTransport({
-  host: "smtp.gmail.com",
-  port: 587,
-  secure: false,
-  auth: {
-    user: "alamzweb@gmail.com",
-    pass: "ktzn yqfm aamp cmbu",
-  },
-});
+import { createAgentMailTransporter, getAgentMailFrom } from "@/lib/agentmail";
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,9 +13,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const transporter = createAgentMailTransporter();
+
     const mailOptions = {
-      from: `"Sitecroft Contact" <contact@dnnengineer.com>`,
-      to: "saadalam@agentmail.to",
+      from: getAgentMailFrom(),
+      to: "contact@dnnengineer.com",
+      replyTo: email,
       subject: `New Contact Form Submission from ${name}`,
       html: `
         <div style="font-family: 'DM Sans', Arial, sans-serif; background: #060b14; padding: 40px; color: #e2e8f0;">

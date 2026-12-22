@@ -96,7 +96,7 @@ export default function Footer() {
                   width={50}
                   height={50}
                 />
-                <span>sitecroft</span>
+                <span>Sitecroft</span>
               </div>
               <div className="footer-badge">
                 <div className="footer-badge-dot" />

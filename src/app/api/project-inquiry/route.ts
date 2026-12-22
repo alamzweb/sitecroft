@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 import {
+  createAgentMailTransporter,
+  getAgentMailFrom,
+} from "@/lib/agentmail";
+import {
   validateInquiry,
   toSheetRow,
   isBugFixingSelected,
@@ -315,31 +319,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 2) Email notifications (best-effort). Storage already succeeded, so a
-    //    failure here must never fail the request or re-save to Sheets.
+    
+    // 2) Email notifications (best-effort).
+    // Admin notification uses AgentMail.
+    try {
+      const { subject, html, text } = buildNotificationEmail(inquiry, timestamp);
+      const agentMailTransporter = createAgentMailTransporter();
+
+      await agentMailTransporter.sendMail({
+        from: getAgentMailFrom(),
+        to: INQUIRY_NOTIFY_EMAIL,
+        replyTo: inquiry.email,
+        subject,
+        html,
+        text,
+      });
+    } catch (emailError) {
+      console.error(
+        "Project inquiry: admin notification email failed",
+        emailError instanceof Error ? emailError.message : "unknown"
+      );
+    }
+
+    // Visitor confirmation stays on Gmail SMTP.
     const fromAddress = resolveFromAddress();
 
-    // 2a) Admin notification → the Sitecraft contact address.
     if (fromAddress) {
       try {
-        const { subject, html, text } = buildNotificationEmail(inquiry, timestamp);
-        await transporter.sendMail({
-          from: fromAddress,
-          to: INQUIRY_NOTIFY_EMAIL,
-          replyTo: inquiry.email,
-          subject,
-          html,
-          text,
-        });
-      } catch (emailError) {
-        // Storage succeeded; do not fail the request if the email fails.
-        console.error("Project inquiry: admin notification email failed", emailError instanceof Error ? emailError.message : "unknown");
-      }
-
-      // 2b) Visitor confirmation → the address they submitted. Kept independent
-      //     of the admin email so one failure never blocks the other.
-      try {
         const { subject, html, text } = buildConfirmationEmail(inquiry);
+
         await transporter.sendMail({
           from: fromAddress,
           to: inquiry.email,
@@ -349,10 +357,15 @@ export async function POST(request: NextRequest) {
           text,
         });
       } catch (emailError) {
-        console.error("Project inquiry: visitor confirmation email failed", emailError instanceof Error ? emailError.message : "unknown");
+        console.error(
+          "Project inquiry: visitor confirmation email failed",
+          emailError instanceof Error ? emailError.message : "unknown"
+        );
       }
     } else {
-      console.error("Project inquiry: SMTP_USER (or INQUIRY_FROM_EMAIL) not set — skipping email notifications");
+      console.error(
+        "Project inquiry: SMTP_USER (or INQUIRY_FROM_EMAIL) not set — skipping visitor confirmation"
+      );
     }
 
     return NextResponse.json(

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import nodemailer from "nodemailer";
+import {
+  createAgentMailTransporter,
+  getAgentMailFrom,
+} from "@/lib/agentmail";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -11,16 +14,6 @@ const MAX_FEEDBACK = 2500;
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 3_200_000;
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT),
-  secure: process.env.SMTP_SECURE === "true",
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
 
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAX = 5;
@@ -267,20 +260,28 @@ export async function POST(request: NextRequest) {
       timeZoneName: "short",
     });
 
-    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-      try {
-        const { subject, html, text } = buildAdminEmail(input, timestamp, saved.photoUrl);
-        await transporter.sendMail({
-          from: process.env.INQUIRY_FROM_EMAIL || process.env.SMTP_USER,
-          to: NOTIFY_EMAIL,
-          replyTo: input.email || NOTIFY_EMAIL,
-          subject,
-          html,
-          text,
-        });
-      } catch (error) {
-        console.error("Client feedback: notification email failed", error instanceof Error ? error.message : "unknown");
-      }
+    try {
+      const { subject, html, text } = buildAdminEmail(
+        input,
+        timestamp,
+        saved.photoUrl
+      );
+
+      const agentMailTransporter = createAgentMailTransporter();
+
+      await agentMailTransporter.sendMail({
+        from: getAgentMailFrom(),
+        to: NOTIFY_EMAIL,
+        replyTo: input.email || NOTIFY_EMAIL,
+        subject,
+        html,
+        text,
+      });
+    } catch (error) {
+      console.error(
+        "Client feedback: notification email failed",
+        error instanceof Error ? error.message : "unknown"
+      );
     }
 
     return NextResponse.json({
