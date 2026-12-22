@@ -103,7 +103,7 @@ export default function Footer() {
                 <span>Available for new projects</span>
               </div>
               <p>
-                Professional full-stack web development services. Clean builds,
+                Professional full-stack web development and automation services. Clean builds,
                 honest communication, and results that matter.
               </p>
             </div>
@@ -116,6 +116,7 @@ export default function Footer() {
               <Link href="/services#landing-page">Landing Page</Link>
               <Link href="/services#bug-fixing">Bug & Error Fixing</Link>
               <Link href="/services#maintenance">Maintenance</Link>
+              <Link href="/services#workflow-automation">Workflow Automation</Link>
             </div>
 
             <div className="footer-col">

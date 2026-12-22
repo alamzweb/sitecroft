@@ -2,11 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 import { readFileSync } from "fs";
 import { join } from "path";
+import {
+  createAgentMailTransporter,
+  getAgentMailFrom,
+} from "@/lib/agentmail";
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
   port: Number(process.env.SMTP_PORT),
-  secure: true,
+  secure: Number(process.env.SMTP_PORT) === 465,
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
@@ -26,18 +30,98 @@ function generatePromoCode(): string {
 /** Call the Google Apps Script with a given payload and return parsed JSON */
 async function callGoogleScript(payload: Record<string, unknown>) {
   const url = process.env.GOOGLE_SCRIPT_URL;
-  if (!url) return null;
+
+  if (!url) {
+    throw new Error("GOOGLE_SCRIPT_URL is not configured.");
+  }
+
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+
+    if (!res.ok) {
+      throw new Error(`Google Apps Script returned HTTP ${res.status}.`);
+    }
+
     return await res.json();
   } catch (err) {
-    console.error("Google Apps Script call failed:", err);
-    return null;
+    console.error(
+      "Google Apps Script call failed:",
+      err instanceof Error ? err.message : String(err)
+    );
+
+    throw err;
   }
+}
+
+async function sendSubscribeNotification({
+  firstName,
+  email,
+  date,
+  promoCode,
+  emailSent,
+  emailErrorMessage,
+}: {
+  firstName: string;
+  email: string;
+  date: string;
+  promoCode: string;
+  emailSent: boolean;
+  emailErrorMessage: string | null;
+}) {
+  const transporter = createAgentMailTransporter();
+
+  await transporter.sendMail({
+    from: getAgentMailFrom(),
+    to: "sitecroft@agentmail.to",
+    subject: emailSent
+      ? `New newsletter subscriber: ${firstName}`
+      : `Newsletter welcome email FAILED: ${firstName}`,
+    text: `
+New newsletter subscription
+
+Name: ${firstName}
+Email: ${email}
+Date: ${date}
+Promo Code: ${promoCode}
+
+Welcome Email Status: ${emailSent ? "Sent" : "Failed"}
+${emailErrorMessage ? `Error: ${emailErrorMessage}` : ""}
+    `,
+  });
+}
+
+async function sendSubscribeErrorNotification({
+  firstName,
+  email,
+  stage,
+  errorMessage,
+}: {
+  firstName: string;
+  email: string;
+  stage: string;
+  errorMessage: string;
+}) {
+  const agentMail = createAgentMailTransporter();
+
+  await agentMail.sendMail({
+    from: getAgentMailFrom(),
+    to: "sitecroft@agentmail.to",
+    subject: `Sitecroft newsletter error: ${stage}`,
+    text: `
+Newsletter subscription error
+
+Name: ${firstName}
+Email: ${email}
+Date: ${new Date().toLocaleString("en-US")}
+
+Failed stage: ${stage}
+Error: ${errorMessage}
+    `,
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -62,13 +146,65 @@ export async function POST(request: NextRequest) {
     });
 
     const googleScriptUrl = process.env.GOOGLE_SCRIPT_URL;
+    if (!googleScriptUrl) {
+      const errorMessage = "GOOGLE_SCRIPT_URL is not configured.";
+
+      try {
+        await sendSubscribeErrorNotification({
+          firstName,
+          email,
+          stage: "Google Sheets configuration",
+          errorMessage,
+        });
+      } catch (notificationError) {
+        console.error(
+          "Configuration error notification failed:",
+          notificationError instanceof Error
+            ? notificationError.message
+            : String(notificationError)
+        );
+      }
+
+      return NextResponse.json(
+        { error: "Subscription service is temporarily unavailable. Please try again later." },
+        { status: 503 }
+      );
+    }
 
     // Step 1: Check if email already exists in Google Sheets
     if (googleScriptUrl) {
-      const checkResult = await callGoogleScript({
-        dispatch: "check",
-        email,
-      });
+      let checkResult;
+
+      try {
+        checkResult = await callGoogleScript({
+          dispatch: "check",
+          email,
+        });
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : String(error);
+
+        try {
+          await sendSubscribeErrorNotification({
+            firstName,
+            email,
+            stage: "Google Sheets subscriber lookup",
+            errorMessage,
+          });
+        } catch (notificationError) {
+          console.error(
+            "Lookup error notification failed:",
+            notificationError instanceof Error
+              ? notificationError.message
+              : String(notificationError)
+          );
+        }
+
+        return NextResponse.json(
+          { error: "Subscription service is temporarily unavailable. Please try again later." },
+          { status: 503 }
+        );
+      }
 
       if (checkResult?.exists) {
         return NextResponse.json(
@@ -86,6 +222,7 @@ export async function POST(request: NextRequest) {
 
     // Step 3: Send Welcome Email (with promo code)
     let emailSent = false;
+    let emailErrorMessage: string | null = null;
     try {
       const logoPath = join(process.cwd(), "public", "logo.png");
       const logoBuffer = readFileSync(logoPath);
@@ -110,7 +247,7 @@ export async function POST(request: NextRequest) {
               <p style="color: #64748b; font-size: 13px; text-align: center; margin-bottom: 24px; font-style: italic;">Founder of Sitecroft</p>
 
               <p style="color: #94a3b8; font-size: 15px; line-height: 1.7; text-align: center; margin-bottom: 20px;">
-                Welcome to the Sitecroft newsletter — I'm really glad you're here! I started Sitecroft to help businesses build fast, modern websites that actually work, and this newsletter is my way of keeping you in the loop.
+                Welcome to the Sitecroft newsletter — I'm really glad you're here! I started Sitecroft to help businesses build fast, modern websites that actually work, along with smart automations that streamline workflows, save time, and make running a business easier. This newsletter is my way of keeping you in the loop.
               </p>
 
               <p style="color: #94a3b8; font-size: 15px; line-height: 1.7; text-align: center; margin-bottom: 28px;">
@@ -197,22 +334,80 @@ export async function POST(request: NextRequest) {
       await transporter.sendMail(mailOptions);
       emailSent = true;
     } catch (emailError) {
-      console.error("Welcome email failed:", emailError);
+      emailErrorMessage =
+        emailError instanceof Error
+          ? emailError.message
+          : String(emailError);
+
+      console.error("Welcome email failed:", emailErrorMessage);
       emailSent = false;
     }
 
-    // Step 4: Append subscriber to Google Sheets (only after email status is known)
+    // Step 4: Append subscriber to Google Sheets
     if (googleScriptUrl) {
-      await callGoogleScript({
-        dispatch: "add",
-        firstName,
-        email,
-        date: formattedDate,
-        subscription: "Active",
-        emailStatus: emailSent ? "Sent" : "Failed",
-        promoCode,
-        codeStatus: "Active",
-      });
+      let subscriberAdded = false;
+
+      try {
+        const addResult = await callGoogleScript({
+          dispatch: "add",
+          firstName,
+          email,
+          date: formattedDate,
+          subscription: "Active",
+          emailStatus: emailSent ? "Sent" : "Failed",
+          promoCode,
+          codeStatus: "Active",
+        });
+
+        if (addResult?.success !== true) {
+          throw new Error(
+            addResult?.error || "Google Sheets did not confirm subscriber insertion."
+          );
+        }
+
+        subscriberAdded = true;
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : String(error);
+
+        console.error("Google Sheets insertion failed:", errorMessage);
+
+        try {
+          await sendSubscribeErrorNotification({
+            firstName,
+            email,
+            stage: "Google Sheets subscriber insertion",
+            errorMessage,
+          });
+        } catch (notificationError) {
+          console.error(
+            "Insertion error notification failed:",
+            notificationError instanceof Error
+              ? notificationError.message
+              : String(notificationError)
+          );
+        }
+      }
+
+      if (subscriberAdded) {
+        try {
+          await sendSubscribeNotification({
+            firstName,
+            email,
+            date: formattedDate,
+            promoCode,
+            emailSent,
+            emailErrorMessage,
+          });
+        } catch (notificationError) {
+          console.error(
+            "Subscribe notification failed:",
+            notificationError instanceof Error
+              ? notificationError.message
+              : String(notificationError)
+          );
+        }
+      }
     }
 
     if (emailSent) {
