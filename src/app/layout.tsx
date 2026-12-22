@@ -8,6 +8,7 @@ import "./cookie-consent.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import CookieConsent from "@/components/CookieConsent";
+import NewsletterPopup from "@/components/NewsletterPopup";
 
 /* ── DM Sans Variable Font (self-hosted by next/font) ── */
 const dmSans = DM_Sans({
@@ -122,6 +123,7 @@ export default function RootLayout({
         <main className="flex-1 flex flex-col">{children}</main>
         <Footer />
         <CookieConsent />
+        <NewsletterPopup />
         <SpeedInsights />
         <Analytics />
       </body>
