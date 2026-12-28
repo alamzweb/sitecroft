@@ -129,7 +129,7 @@ export default async function PostPage({ params }: PostPageProps) {
             <span className="post-meta-dot" />
             <span>{post.readingTime}</span>
             <span className="post-meta-dot" />
-            <span>{post.author}</span>
+            <span><a href="/about" style={{color:'#06cdd4'}}>{post.author}</a></span>
           </div>
         </div>
       </section>
